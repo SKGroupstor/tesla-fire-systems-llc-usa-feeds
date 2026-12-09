@@ -204,6 +204,7 @@ function buildPrimary(items, g, state) {
   const { cols, rows } = parseCsv(readFileSync(g.file, 'utf8'));
   const byPath = new Map(items.map((it) => [it.path, it]));
   const out = []; const seen = new Set();
+  const usedIds = new Set(rows.map((r) => r.id));
   const fill = (base, it) => ({ ...base, title: it.title.slice(0, 150), description: it.desc.replace(/\n+/g, ' '), link: it.url, image_link: it.imgs[0] || base.image_link,
     availability: it.status === 'backorder' ? 'backorder' : it.status, price: it.regular, sale_price: it.sale, brand: it.brand,
     condition: 'new', shipping_weight: it.weightLb || base.shipping_weight });
@@ -214,8 +215,13 @@ function buildPrimary(items, g, state) {
     out.push(fill(r, it));
   }
   for (const it of items) {
-    if (seen.has(it.path) || state.knownIds.includes(String(it.id)) || !it.regular || !it.imgs.length) continue;
-    out.push(fill({ id: it.sku || String(it.id), gtin: '', mpn: it.sku || '', identifier_exists: it.sku ? '' : 'no' }, it));
+    // Every store product with a price and an image goes in, so new and previously missing
+    // products reach Merchant Center on the next run without anyone adding them by hand.
+    if (seen.has(it.path) || !it.regular || !it.imgs.length) continue;
+    let id = it.sku || String(it.id);
+    if (usedIds.has(id)) id = String(it.id);
+    usedIds.add(id);
+    out.push(fill({ id, gtin: '', mpn: it.sku || '', identifier_exists: it.sku ? '' : 'no' }, it));
   }
   return { cols, rows: out };
 }
