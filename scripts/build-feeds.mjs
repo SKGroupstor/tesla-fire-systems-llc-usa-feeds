@@ -92,14 +92,17 @@ async function fetchCatalog(base) {
   for (let page = 1; page < 50; page++) {
     const url = `${base}/wp-json/wc/store/v1/products?per_page=100&page=${page}`;
     let res;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    // The store's firewall sometimes refuses requests for a few minutes (HTTP 403/429/5xx).
+    // Wait it out: 6 attempts spread over about 5 minutes before giving up.
+    const waits = [15, 30, 45, 60, 90];
+    for (let attempt = 1; attempt <= 6; attempt++) {
       res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
       if (res.ok) break;
       const h = (k) => res.headers.get(k) || '-';
       const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
       console.warn(`  ${url} -> HTTP ${res.status} (attempt ${attempt}) server=${h('server')} cf-ray=${h('cf-ray')} cf-mitigated=${h('cf-mitigated')}`);
       if (attempt === 1) console.warn(`  response: ${body}`);
-      await new Promise((r) => setTimeout(r, 5000 * attempt));
+      if (attempt <= waits.length) await new Promise((r) => setTimeout(r, waits[attempt - 1] * 1000));
     }
     if (!res.ok) throw new Error(`Store API failed: ${url} HTTP ${res.status}`);
     const batch = await res.json();
