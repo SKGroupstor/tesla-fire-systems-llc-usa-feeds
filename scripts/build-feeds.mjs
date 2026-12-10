@@ -95,7 +95,10 @@ async function fetchCatalog(base) {
     for (let attempt = 1; attempt <= 3; attempt++) {
       res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
       if (res.ok) break;
-      console.warn(`  ${url} -> HTTP ${res.status} (attempt ${attempt})`);
+      const h = (k) => res.headers.get(k) || '-';
+      const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+      console.warn(`  ${url} -> HTTP ${res.status} (attempt ${attempt}) server=${h('server')} cf-ray=${h('cf-ray')} cf-mitigated=${h('cf-mitigated')}`);
+      if (attempt === 1) console.warn(`  response: ${body}`);
       await new Promise((r) => setTimeout(r, 5000 * attempt));
     }
     if (!res.ok) throw new Error(`Store API failed: ${url} HTTP ${res.status}`);
