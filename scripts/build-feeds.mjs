@@ -96,7 +96,16 @@ async function fetchCatalog(base) {
     // Wait it out: 6 attempts spread over about 5 minutes before giving up.
     const waits = [15, 30, 45, 60, 90];
     for (let attempt = 1; attempt <= 6; attempt++) {
-      res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+      try {
+        res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(60000) });
+      } catch (e) {
+        // Network failure (site down, connection timed out, DNS): no response at all. Retry like an HTTP error.
+        const cause = e.cause?.code || e.cause?.errors?.[0]?.code || e.name;
+        console.warn(`  ${url} -> no response: ${e.message} (${cause}) (attempt ${attempt})`);
+        res = { ok: false, status: `no response (${cause})` };
+        if (attempt <= waits.length) await new Promise((r) => setTimeout(r, waits[attempt - 1] * 1000));
+        continue;
+      }
       if (res.ok) break;
       const h = (k) => res.headers.get(k) || '-';
       const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
