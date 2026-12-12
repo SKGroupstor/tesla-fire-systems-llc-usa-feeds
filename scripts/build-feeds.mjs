@@ -87,39 +87,54 @@ function writeIfChanged(file, content) {
 }
 
 // ---------- fetch catalog ----------
-async function fetchCatalog(base) {
+async function fetchPages(label, pageUrl, waits) {
   const all = [];
   for (let page = 1; page < 50; page++) {
-    const url = `${base}/wp-json/wc/store/v1/products?per_page=100&page=${page}`;
+    const url = pageUrl(page);
     let res;
-    // The store's firewall sometimes refuses requests for a few minutes (HTTP 403/429/5xx).
-    // Wait it out: 6 attempts spread over about 5 minutes before giving up.
-    const waits = [15, 30, 45, 60, 90];
-    for (let attempt = 1; attempt <= 6; attempt++) {
+    for (let attempt = 1; attempt <= waits.length + 1; attempt++) {
       try {
-        res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(60000) });
+        res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(90000) });
       } catch (e) {
-        // Network failure (site down, connection timed out, DNS): no response at all. Retry like an HTTP error.
+        // Network failure (site down, connection timed out, DNS): no response at all.
         const cause = e.cause?.code || e.cause?.errors?.[0]?.code || e.name;
-        console.warn(`  ${url} -> no response: ${e.message} (${cause}) (attempt ${attempt})`);
+        console.warn(`  [${label}] ${url} -> no response: ${e.message} (${cause}) (attempt ${attempt})`);
         res = { ok: false, status: `no response (${cause})` };
-        if (attempt <= waits.length) await new Promise((r) => setTimeout(r, waits[attempt - 1] * 1000));
-        continue;
       }
       if (res.ok) break;
-      const h = (k) => res.headers.get(k) || '-';
-      const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
-      console.warn(`  ${url} -> HTTP ${res.status} (attempt ${attempt}) server=${h('server')} cf-ray=${h('cf-ray')} cf-mitigated=${h('cf-mitigated')}`);
-      if (attempt === 1) console.warn(`  response: ${body}`);
+      if (res.headers) {
+        const h = (k) => res.headers.get(k) || '-';
+        const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+        console.warn(`  [${label}] ${url} -> HTTP ${res.status} (attempt ${attempt}) server=${h('server')} cf-ray=${h('cf-ray')}`);
+        if (attempt === 1) console.warn(`  [${label}] response: ${body}`);
+      }
       if (attempt <= waits.length) await new Promise((r) => setTimeout(r, waits[attempt - 1] * 1000));
     }
-    if (!res.ok) throw new Error(`Store API failed: ${url} HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`[${label}] store API failed: ${url} -> ${res.status}`);
     const batch = await res.json();
     all.push(...batch);
     const total = Number(res.headers.get('x-wp-totalpages') || 0);
     if (batch.length < 100 || (total && page >= total)) break;
   }
-  return all.filter((p) => p.type !== 'variation');
+  return all;
+}
+
+// Primary: this repo's Cloudflare Worker, which fetches the store's product list over
+// Cloudflare's network (the store's host often refuses GitHub's servers).
+// Fallback: the store directly, retrying for about 5 minutes.
+async function fetchCatalog(cfg) {
+  const sources = [];
+  if (cfg.worker) sources.push(['cloudflare worker', (page) => `${cfg.worker}/products?page=${page}`, [10, 20]]);
+  sources.push(['direct', (page) => `${cfg.store}/wp-json/wc/store/v1/products?per_page=100&page=${page}`, [15, 30, 45, 60, 90]]);
+  let lastErr;
+  for (const [label, pageUrl, waits] of sources) {
+    try {
+      const all = await fetchPages(label, pageUrl, waits);
+      console.log(`  source: ${label}`);
+      return all.filter((p) => p.type !== 'variation');
+    } catch (e) { lastErr = e; console.warn(`  ${e.message}`); }
+  }
+  throw lastErr;
 }
 
 // ---------- brand ----------
@@ -253,7 +268,7 @@ const status = existsSync(STATUS_FILE) ? JSON.parse(readFileSync(STATUS_FILE, 'u
 const state = { knownIds: status.known_product_ids || null };
 
 console.log(`Fetching ${CONFIG.store} catalog...`);
-const raw = await fetchCatalog(CONFIG.store);
+const raw = await fetchCatalog(CONFIG);
 const items = raw.map((p) => normalize(p, CONFIG));
 console.log(`  ${items.length} products`);
 if (items.length < (CONFIG.minProducts || 1)) throw new Error(`Only ${items.length} products returned; refusing to overwrite feeds.`);

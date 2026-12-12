@@ -37,6 +37,7 @@ All feeds in this repo rebuild themselves from the live store (WooCommerce Store
 
 - **Primary trigger:** the Cloudflare Worker `skgroups-monitor-scheduler` (SK GROUPS account) starts the *Update feeds* workflow on time (Toronto time, EST/EDT handled automatically).
 - **Backup trigger:** the GitHub cron in `.github/workflows/update-feeds.yml` runs ~30 minutes after each Cloudflare time. A second run finds no changes and does nothing.
+- **Where the product list comes from:** the Cloudflare Worker named in `feeds.config.json` (`worker`) fetches the store's public product list over Cloudflare's network, because the store's host often refuses GitHub's servers. If the Worker fails, the run falls back to the store directly.
 - Code: `scripts/build-feeds.mjs` (Node 20, no dependencies); settings: `feeds.config.json`.
 - `feed-status.json` shows when the feeds last changed, the last weekly refresh, and product counts.
 - Google feed rows keep their curated settings (ids, pickup settings, GTIN/MPN); prices, stock and text come from the store. Deleted products are removed; products published after 2026-11-22 are added automatically.
